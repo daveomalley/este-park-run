@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Este's Coffee Run — Ginger &amp; Blue</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; background:#1a2233; overflow:hidden; touch-action:none; }
+  body { display:flex; flex-direction:column; align-items:center; justify-content:center;
+         font-family:'Press Start 2P', monospace; }
+  #wrap { position:relative; width:100%; max-width:960px; touch-action:none; }
+  canvas { display:block; width:100%; image-rendering:pixelated; image-rendering:crisp-edges;
+           background:#87CEEB; touch-action:none; -webkit-tap-highlight-color:transparent; }
+  #controls { position:absolute; left:0; right:0; bottom:10px; display:none;
+    justify-content:flex-end; align-items:flex-end; padding:0 10px; pointer-events:none; }
+  body.touch #controls { display:flex; }
+  @media (pointer:coarse) { #controls { display:flex; } }
+  #controls button { pointer-events:auto; font-family:'Press Start 2P',monospace; color:#fff;
+    border:4px solid #fff; user-select:none; -webkit-user-select:none; touch-action:none;
+    -webkit-tap-highlight-color:transparent; cursor:pointer; }
+  #throwBtn { width:78px; height:78px; border-radius:50%; background:#E8853D;
+    box-shadow:0 4px 0 #a85a1e; font-size:9px; letter-spacing:1px; }
+  #throwBtn:active { transform:translateY(3px); box-shadow:0 1px 0 #a85a1e; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="320" height="180"></canvas>
+  <div id="controls">
+    <button id="throwBtn">THROW</button>
+  </div>
+</div>
+<script>
+(() => {
+const cvs = document.getElementById('game');
+const ctx = cvs.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+const W = 320, H = 180;
+
+// ---------- palette ----------
+const P = {
+  sky:'#8ED6F0', skyHi:'#BDEBFA', cloud:'#FFFFFF',
+  brick:'#C97B5A', brickDk:'#A65D40', roofDk:'#7A4433', winGlow:'#FFE9A8', win:'#6B8CAE',
+  pave:'#C9C3B4', paveLine:'#B0AA9A',
+  road:'#5A5A62', roadDk:'#4C4C54', lane:'#E8E4D8',
+  grass:'#6FBF56', grassDk:'#5AA945',
+  blue:'#5B9BD5', blueDk:'#3F7AB0', cream:'#F5EFDC', glass:'#BDE3FF',
+  ginger:'#E8853D', gingerDk:'#B85F1F',
+  tire:'#22252B', hub:'#D8D8D8',
+  skinA:'#F2C09A', skinB:'#B97F52', skinC:'#8A5A34',
+  white:'#FFFFFF', black:'#1B1B22', red:'#E24B4B', gold:'#FFD34E',
+  bean:'#6B4226', sack:'#C9A26B', shadow:'rgba(0,0,0,0.18)',
+  // park + accurate Este colors
+  este:'#8CBEE4', esteSh:'#6FA6CF', esteDk:'#4F84AE',
+  gravel:'#C8B694', gravelDk:'#AC9873', gravelSpk:'#8F7C5C',
+  grassLt:'#7ECB63', tree:'#4F9B4A', treeLt:'#66B75C', treeDk:'#3C7A3A', trunk:'#7A5535',
+  poop:'#8B5E34', poopDk:'#6E4520', chrome:'#C8CCD2'
+};
+const SHIRTS = ['#D95763','#5FCDE4','#8F63C4','#4C9A56','#E8B84E','#D77BBA'];
+
+// ---------- audio (8-bit blips) ----------
+let AC = null;
+function audio() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!AC && Ctx) AC = new Ctx();
+    if (AC && AC.state === 'suspended') AC.resume();
+  } catch(e) { AC = null; }
+  return AC;
+}
+function beep(freq, dur, type='square', vol=0.05, slide=0) {
+  try {
+    const ac = audio(); if (!ac) return;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, ac.currentTime);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide), ac.currentTime+dur);
+    g.gain.setValueAtTime(vol, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime+dur);
+    o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime+dur);
+  } catch(e){}
+}
+const sfx = {
+  throw:  () => beep(600, .09, 'square', .04, 300),
+  serve:  () => { beep(660,.08); setTimeout(()=>beep(880,.08),70); setTimeout(()=>beep(1320,.12),140); },
+  splat:  () => beep(160, .15, 'triangle', .05, -80),
+  crash:  () => { beep(120,.25,'sawtooth',.06,-60); beep(90,.3,'square',.05,-40); },
+  pickup: () => { beep(520,.06); setTimeout(()=>beep(780,.09),60); },
+  laugh:  () => { beep(494,.1,'square',.05); setTimeout(()=>beep(415,.1,'square',.05),110);
+                  setTimeout(()=>beep(494,.1,'square',.05),220); setTimeout(()=>beep(349,.16,'square',.05),330); },
+  door:   () => beep(160,.07,'square',.06,-60),
+  go:     () => { beep(523,.09); setTimeout(()=>beep(659,.09),90); setTimeout(()=>beep(784,.16),180); },
+  engine: () => { beep(75,.18,'sawtooth',.06,25); setTimeout(()=>beep(95,.22,'sawtooth',.05,20),140); },
+  start:  () => { [440,554,659,880].forEach((f,i)=>setTimeout(()=>beep(f,.1),i*90)); },
+  over:   () => { [523,392,330,262].forEach((f,i)=>setTimeout(()=>beep(f,.18,'triangle',.06),i*160)); }
+};
+
+// ---------- helpers ----------
+const rnd = (a,b) => a + Math.random()*(b-a);
+const ri  = (a,b) => Math.floor(rnd(a,b+1));
+const pick = a => a[ri(0,a.length-1)];
+function px(x,y,w,h,c){ ctx.fillStyle=c; ctx.fillRect(x|0,y|0,w,h); }
+
+// ---------- game state ----------
+const ROAD_TOP = 88, ROAD_BOT = 152, PAVE_Y = 82; // pavement baseline where customers stand
+let state = 'TITLE';
+let dogT = 0; // vizsla laugh sequence timer
+let introT = 0; // Lauren boarding intro timer
+let t = 0, dist = 0, speed = 1.2;
+let score = 0, hiScore = 0, streak = 0, bestStreak = 0;
+let cups = 8; const MAX_CUPS = 12;
+let lives = 3, invuln = 0, shake = 0;
+let van = { x:42, y:118, vy:0, tilt:0 };
+let coffees = [], customers = [], obstacles = [], pickups = [], parts = [], floats = [];
+let spawnT = 0, custT = 0, beanT = 0, servedCount = 0;
+let flashMsg = '', flashT = 0;
+
+function reset() {
+  score=0; streak=0; bestStreak=0; cups=8; lives=3; invuln=0; speed=1.2; dist=0; dogT=0;
+  van.y=118; van.vy=0;
+  coffees=[]; customers=[]; obstacles=[]; pickups=[]; parts=[]; floats=[];
+  spawnT=60; custT=30; beanT=600; servedCount=0; flashT=0;
+}
+
+// ---------- input ----------
+const keys = {};
+addEventListener('keydown', e => {
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+  keys[e.key] = true;
+  if (e.key===' ' || e.key==='Enter') {
+    if (state==='TITLE') startGame();
+    else if (state==='INTRO') { if (introT>15) state='PLAY'; }
+    else if (state==='OVER' && flashT<=0) startGame();
+    else if (state==='PLAY' && e.key===' ') throwCup();
+  }
+});
+addEventListener('keyup', e => keys[e.key]=false);
+
+// ---------- bulletproof input layer ----------
+// Binds pointer + touch + mouse for every control; dedupes double-fires;
+// wraps everything in try/catch so no single failure can kill input.
+let dragging = false, lastPress = 0;
+function canvasY(clientY){
+  const r = cvs.getBoundingClientRect();
+  return (clientY - r.top) / r.height * H;
+}
+function pointOf(e){ return (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e; }
+function markTouchUI(e){
+  if (e && (e.type.indexOf('touch')===0 || e.pointerType==='touch')) document.body.classList.add('touch');
+}
+function guard(fn, dedupe){
+  return function(e){
+    try {
+      if (e && e.cancelable) e.preventDefault();
+      markTouchUI(e);
+      if (dedupe) { const n = Date.now(); if (n - lastPress < 130) return; lastPress = n; }
+      fn(e);
+    } catch(err) { /* never let input die */ }
+  };
+}
+const EVT = {
+  press:   ['pointerdown','touchstart','mousedown'],
+  move:    ['pointermove','touchmove','mousemove'],
+  release: ['pointerup','pointercancel','touchend','touchcancel','mouseup']
+};
+function bind(el, kind, fn, dedupe){
+  const h = guard(fn, dedupe);
+  for (const t of EVT[kind]) el.addEventListener(t, h, {passive:false});
+}
+
+function pressPrimary(e){
+  audio();
+  if (state==='TITLE') { startGame(); return; }
+  if (state==='INTRO') { if (introT>15) state='PLAY'; return; }
+  if (state==='DOG')   { if (dogT>40) dogT = Math.max(dogT, 150); return; }
+  if (state==='OVER')  { if (flashT<=0) startGame(); return; }
+  dragging = true; van.targetY = canvasY(pointOf(e).clientY);
+}
+function movePrimary(e){
+  if (dragging && state==='PLAY') van.targetY = canvasY(pointOf(e).clientY);
+}
+function releaseAll(){ dragging = false; van.targetY = null; }
+function pressThrow(){
+  audio();
+  if (state==='PLAY') throwCup();
+  else if (state==='TITLE') startGame();
+  else if (state==='INTRO') { if (introT>15) state='PLAY'; }
+  else if (state==='DOG') { if (dogT>40) dogT = Math.max(dogT, 150); }
+  else if (state==='OVER' && flashT<=0) startGame();
+}
+
+bind(cvs, 'press', pressPrimary, true);
+bind(cvs, 'move',  movePrimary,  false);
+bind(window, 'release', releaseAll, false);
+bind(document.getElementById('throwBtn'), 'press', pressThrow, true);
+
+// show touch controls up front on touch-capable devices
+if (('ontouchstart' in window) || (navigator.maxTouchPoints > 0)) document.body.classList.add('touch');
+
+function startGame(){ reset(); introT=0; state='INTRO'; sfx.start(); }
+function toTitle(){ state='TITLE'; }
+
+// ---------- actions ----------
+function throwCup() {
+  if (cups<=0) { flash('OUT OF COFFEE!'); beep(200,.12,'square',.04,-100); return; }
+  cups--;
+  const rise = Math.max(20, van.y - 78); // arc always clears up to the pavement
+  coffees.push({ x:van.x+40, y:van.y-10, vx:2.6, vy:-Math.sqrt(2*0.085*rise), spin:0 });
+  sfx.throw();
+}
+function flash(msg){ flashMsg=msg; flashT=70; }
+
+// ---------- spawning ----------
+function spawnCustomer() {
+  const kind = pick(['walker','walker','dog','dog','cyclist']);
+  customers.push({
+    x: W+16, y: PAVE_Y, kind, shirt: pick(SHIRTS), skin: pick([P.skinA,P.skinB,P.skinC]),
+    served:false, hop:0, wave:ri(0,20)
+  });
+}
+function spawnObstacle() {
+  const type = pick(['poop','poop','poop','pothole','pothole']);
+  const y = rnd(ROAD_TOP+8, ROAD_BOT-6);
+  obstacles.push({ type, x:W+12, y, f:0 });
+}
+function spawnBeans() {
+  pickups.push({ x:W+12, y:rnd(ROAD_TOP+8, ROAD_BOT-6), f:0 });
+}
+
+// ---------- update ----------
+function update() {
+  t++;
+  if (state==='INTRO') {
+    introT++;
+    if (introT===30) sfx.door();
+    if (introT===40) sfx.go();
+    if (introT===58) sfx.engine();
+    if (introT>50 && introT%7===0) parts.push({x:van.x-3, y:van.y+3, vx:-0.7, vy:-0.25, t:16, c:'#CFCFCF'});
+    for (let i=parts.length-1;i>=0;i--){ const p=parts[i]; p.x+=p.vx; p.y+=p.vy; p.vy+=0.02; if(--p.t<=0) parts.splice(i,1); }
+    if (introT>=72) state='PLAY';
+    return;
+  }
+  if (state==='DOG') {
+    dogT++;
+    if (dogT>=34 && dogT<150 && (dogT-34)%34===0) sfx.laugh();
+    // let crash particles finish while the vizsla gloats
+    for (let i=parts.length-1;i>=0;i--){ const p=parts[i]; p.x+=p.vx; p.y+=p.vy; p.vy+=0.1; if(--p.t<=0) parts.splice(i,1); }
+    for (let i=floats.length-1;i>=0;i--){ const f=floats[i]; f.y-=0.4; if(--f.t<=0) floats.splice(i,1); }
+    if (dogT>=190) { state='OVER'; flashT=20; sfx.over(); }
+    return;
+  }
+  if (state!=='PLAY') { t%=100000; if (flashT>0) flashT--; return; }
+
+  dist += speed;
+  speed = Math.min(3.0, 1.2 + dist/9000);
+  if (invuln>0) invuln--;
+  if (flashT>0) flashT--;
+  if (shake>0) shake--;
+
+  // van movement
+  const vs = 2.0;
+  if (keys['ArrowUp'])   van.y -= vs;
+  if (keys['ArrowDown']) van.y += vs;
+  if (van.targetY!=null) van.y += (van.targetY - van.y)*0.22;
+  van.y = Math.max(ROAD_TOP+10, Math.min(ROAD_BOT-6, van.y));
+
+  // coffee cups in flight
+  for (let i=coffees.length-1;i>=0;i--) {
+    const c = coffees[i];
+    c.x += c.vx; c.y += c.vy; c.vy += 0.085; c.spin++;
+    let hit = false;
+    for (const cu of customers) {
+      if (!cu.served && Math.abs(c.x-cu.x)<8 && Math.abs(c.y-(cu.y-10))<11) {
+        cu.served = true; cu.hop = 22; hit = true;
+        streak++; bestStreak=Math.max(bestStreak,streak); servedCount++;
+        const base = cu.kind==='cyclist' ? 150 : 100;
+        const pts = base * Math.min(streak,5);
+        score += pts;
+        floats.push({x:cu.x,y:cu.y-24,txt:'+'+pts,t:50, c:P.gold});
+        if (streak>1) floats.push({x:cu.x,y:cu.y-33,txt:'x'+Math.min(streak,5),t:50,c:P.white});
+        sfx.serve();
+        break;
+      }
+    }
+    if (hit) { coffees.splice(i,1); continue; }
+    if ((c.vy > 0 && c.y > PAVE_Y+4) || c.x > W+8) { // splat only once falling past the pavement
+      for(let k=0;k<5;k++) parts.push({x:c.x,y:Math.min(c.y,PAVE_Y+4),vx:rnd(-1,1),vy:rnd(-1.5,-0.3),t:20,c:'#6B4226'});
+      streak=0; sfx.splat();
+      coffees.splice(i,1);
+    }
+  }
+
+  // customers scroll
+  custT -= speed;
+  if (custT<=0) { spawnCustomer(); custT = rnd(90, 190) / (0.7+speed*0.3); }
+  for (let i=customers.length-1;i>=0;i--) {
+    const cu = customers[i];
+    cu.x -= speed * (cu.kind==='cyclist' ? 1.5 : 1); cu.wave++;
+    if (cu.hop>0) cu.hop--;
+    if (cu.x < -26) {
+      if (!cu.served) { streak=0; floats.push({x:20,y:PAVE_Y-20,txt:'MISSED',t:40,c:P.red}); }
+      customers.splice(i,1);
+    }
+  }
+
+  // obstacles
+  spawnT -= speed;
+  if (spawnT<=0) { spawnObstacle(); spawnT = rnd(70,150) / (0.6+speed*0.4); }
+  for (let i=obstacles.length-1;i>=0;i--) {
+    const o = obstacles[i];
+    o.x -= speed; o.f++;
+    if (o.x < -16) { obstacles.splice(i,1); continue; }
+    // collision with van (body approx 36x18 at van.x,van.y-16)
+    if (invuln<=0 &&
+        o.x > van.x+3 && o.x < van.x+54 &&
+        Math.abs(o.y - van.y) < 11) {
+      obstacles.splice(i,1);
+      lives--; invuln=110; shake=14; streak=0;
+      sfx.crash();
+      for(let k=0;k<10;k++) parts.push({x:van.x+20,y:van.y-8,vx:rnd(-1.5,1.5),vy:rnd(-2,-0.5),t:26,c:pick(['#FFD34E','#E8853D','#FFFFFF'])});
+      if (lives<=0) { state='DOG'; dogT=0; shake=0; hiScore=Math.max(hiScore,score); }
+    }
+  }
+
+  // bean pickups
+  beanT -= speed;
+  if (beanT<=0) { spawnBeans(); beanT = rnd(500,800); }
+  for (let i=pickups.length-1;i>=0;i--) {
+    const b = pickups[i];
+    b.x -= speed; b.f++;
+    if (b.x<-12) { pickups.splice(i,1); continue; }
+    if (b.x>van.x+3 && b.x<van.x+54 && Math.abs(b.y-van.y)<12) {
+      pickups.splice(i,1);
+      cups = Math.min(MAX_CUPS, cups+4);
+      flash('STEWARTS TOP-UP +4!'); sfx.pickup();
+    }
+  }
+
+  // particles / floats
+  for (let i=parts.length-1;i>=0;i--){ const p=parts[i]; p.x+=p.vx; p.y+=p.vy; p.vy+=0.1; if(--p.t<=0) parts.splice(i,1); }
+  for (let i=floats.length-1;i>=0;i--){ const f=floats[i]; f.y-=0.4; if(--f.t<=0) floats.splice(i,1); }
+}
+
+// ---------- drawing ----------
+function drawBG() {
+  // sky + chunky pixel sun
+  px(0,0,W,58,P.sky); px(0,0,W,16,P.skyHi);
+  px(266,8,14,6,P.gold); px(270,4,6,14,P.gold); px(268,6,10,10,P.gold);
+  // clouds (parallax)
+  const cOff = (dist*0.12)%(W+80);
+  for (const base of [10, 120, 230]) {
+    const cx = ((base - cOff)+W+80)%(W+80)-40;
+    px(cx,12,26,7,P.cloud); px(cx+5,8,14,5,P.cloud); px(cx+18,15,12,5,P.cloud);
+  }
+  // distant rolling treeline (slow parallax)
+  const tOff = Math.floor(dist*0.3);
+  for (let bx=-30; bx<W+30; bx+=30) {
+    const wx = bx - (tOff % 30);
+    const seed = Math.floor((bx + tOff - (tOff%30))/30);
+    const h = 12 + ((seed*29)%10);
+    px(wx, 58-h, 30, h, P.treeDk);
+    px(wx+3, 58-h-4, 24-((seed*13)%10), 5, P.treeDk);
+  }
+  // grass verge where customers stroll
+  px(0,58,W,28,P.grass);
+  px(0,70,W,2,P.grassLt); // mowing stripe
+  // wildflowers (world speed)
+  const fOff = Math.floor(dist);
+  for (let bx=0; bx<W+44; bx+=22) {
+    const wx = bx - (fOff % 22);
+    const seed = Math.floor((bx + fOff - (fOff%22))/22);
+    if (seed%3!==0) px(wx+((seed*7)%14), 61+((seed*17)%20), 2, 2, (seed%2)? '#F2A7C3' : P.white);
+  }
+  // park furniture: trees + benches on the verge (world speed)
+  const oOff = Math.floor(dist);
+  for (let bx=0; bx<W+160; bx+=120) {
+    const wx = bx - (oOff % 120);
+    const seed = Math.floor((bx + oOff - (oOff%120))/120);
+    if (seed%2===0) { // tree
+      px(wx+7, 48, 4, 18, P.trunk);
+      px(wx-2, 36, 22, 14, P.tree);
+      px(wx+2, 32, 13, 6, P.treeLt);
+      px(wx+1, 48, 16, 3, P.treeDk);
+    } else { // park bench
+      px(wx, 68, 16, 3, '#A9713F');
+      px(wx, 73, 16, 2, '#8A5A34');
+      px(wx+1, 75, 2, 6, '#6E4426'); px(wx+13, 75, 2, 6, '#6E4426');
+    }
+  }
+  // gravel path
+  px(0,86,W,70,P.gravel);
+  px(0,86,W,2,P.gravelDk);
+  const gOff = Math.floor(dist);
+  for (let bx=0; bx<W+24; bx+=12) {
+    const wx = bx - (gOff % 12);
+    const seed = Math.floor((bx + gOff - (gOff%12))/12);
+    px(wx+((seed*11)%9), 90+((seed*37)%60), 2, 1, P.gravelSpk);
+    px(wx+((seed*7)%9),  90+((seed*53+17)%60), 1, 1, P.gravelDk);
+    px(wx+((seed*5)%9),  90+((seed*23+40)%60), 2, 1, '#D8C9A8');
+  }
+  // grass fringing the path edges
+  for (let bx=0; bx<W+16; bx+=8) {
+    const wx = bx - (gOff % 8);
+    if (Math.floor((bx+gOff)/8)%2===0) { px(wx,86,4,2,P.grassDk); px(wx+3,153,4,3,P.grassDk); }
+  }
+  // grass below the path
+  px(0,156,W,24,P.grass);
+  for (let gx=(Math.floor(dist*1.0)%16)*-1; gx<W; gx+=16) px(gx,158,3,3,P.grassDk);
+  for (let gx=8-(Math.floor(dist*1.0)%16); gx<W; gx+=16) px(gx,166,3,3,P.grassDk);
+}
+
+function glyph(x, y, rows, c){
+  rows.forEach((r,j)=>{ for(let i=0;i<r.length;i++) if(r[i]==='#') px(x+i, y+j, 1, 1, c); });
+}
+function drawVan(x, y) {
+  // y = ground contact of wheels; body drawn above. Native size ~58x36.
+  const bob = (Math.floor(t/9)%2) ? 1 : 0;
+  if (invuln>0 && Math.floor(t/4)%2===0) return; // blink while invulnerable
+  const by = y - 32 + bob; // top of window band
+  // shadow
+  px(x+2, y-2, 55, 3, P.shadow);
+  // white roof, slightly domed
+  px(x+5, by-4, 48, 2, P.white);
+  px(x+2, by-2, 54, 3, P.cream);
+  // upper body / window band (pastel blue)
+  px(x+1, by+1, 56, 10, P.este);
+  // windshield (front) with rounded top corner
+  px(x+46, by+2, 9, 9, P.glass);
+  px(x+54, by+2, 1, 2, P.este);
+  px(x+45, by+2, 1, 9, P.esteDk);          // A-pillar
+  px(x+47, by+3, 3, 2, '#E4F4FF');          // glass glint
+  // Lauren at the wheel (once she's boarded)
+  if (!(state==='TITLE' || (state==='INTRO' && introT<38))) {
+    px(x+48, by+3, 4, 2, '#C14D26');        // hair
+    px(x+48, by+5, 4, 4, P.skinA);          // face
+    px(x+49, by+6, 1, 1, P.black); px(x+51, by+6, 1, 1, P.black);
+  }
+  // solid metal side — Este has no side windows
+  // closed serving-hatch panel seam
+  px(x+5, by+3, 20, 1, P.esteSh); px(x+5, by+10, 20, 1, P.esteSh);
+  px(x+5, by+3, 1, 8, P.esteSh);  px(x+24, by+3, 1, 8, P.esteSh);
+  px(x+22, by+6, 2, 2, P.esteDk);           // hatch latch
+  px(x+36, by+3, 1, 8, P.esteSh);           // rear door seam
+  // lower body panel (same pastel blue — Este is one colour all over)
+  px(x, by+11, 58, 16, P.este);
+  px(x, by+11, 58, 1, P.esteDk);
+  // signature Estafette corrugated ribs on the lower panel
+  px(x+1, by+19, 55, 1, P.esteSh);
+  px(x+1, by+21, 55, 1, P.esteSh);
+  px(x+1, by+23, 55, 1, P.esteSh);
+  // side lettering: G [coffee cup] B in ginger
+  glyph(x+22, by+13, ['###','#..','#..','#.#','###'], P.gingerDk);  // G
+  px(x+27, by+14, 4, 3, P.white); px(x+27, by+14, 4, 1, P.ginger);  // cup
+  px(x+31, by+15, 1, 1, P.white);                                    // handle
+  glyph(x+33, by+13, ['##.','#.#','##.','#.#','##.'], P.gingerDk);  // B
+  // front details
+  px(x+56, by+11, 2, 13, P.esteSh);         // front edge shading
+  px(x+52, by+13, 4, 4, P.white);           // headlight chrome ring
+  px(x+53, by+14, 2, 2, P.gold);            // headlight
+  px(x+53, by+21, 4, 2, P.ginger);          // indicator
+  // chrome bumper / sill
+  px(x+1, by+25, 57, 2, P.chrome);
+  px(x+1, by+26, 57, 1, '#9AA0A6');
+  // rear edge shading (tail lights live on the back face, not the side)
+  px(x, by+11, 1, 14, P.esteSh);
+  // wheel arches
+  px(x+7, y-11, 12, 2, P.esteDk); px(x+38, y-11, 12, 2, P.esteDk);
+  // wheels: dark tyres, cream hubcaps (like the real Este)
+  const hubShift = Math.floor(t/6)%2;
+  for (const wx of [x+8, x+39]) {
+    px(wx, y-9, 10, 9, P.tire);
+    px(wx+1, y-8, 8, 7, '#3A3E46');
+    px(wx+2, y-7, 6, 5, P.cream);
+    px(wx+3+hubShift, y-5, 1, 1, P.gingerDk);
+  }
+  // coffee steam from the roof vent
+  if (Math.floor(t/16)%2) px(x+13, by-7, 2, 2, 'rgba(255,255,255,0.75)');
+  else px(x+15, by-9, 2, 2, 'rgba(255,255,255,0.5)');
+}
+
+function drawCustomer(cu) {
+  const x = cu.x|0, y = cu.y|0; // y = feet
+  const hop = cu.served ? Math.max(0, Math.sin(cu.hop*0.5)*3)|0 : 0;
+  const fy = y - hop;
+  const stepA = Math.floor(cu.wave/10)%2; // stroll cycle
+  px(x-2, y-1, 9, 2, P.shadow);
+
+  if (cu.kind==='cyclist') {
+    // bicycle
+    for (const wx of [x-5, x+7]) {
+      px(wx, y-7, 7, 7, P.tire);
+      px(wx+1, y-6, 5, 5, P.grass);
+      px(wx+3, y-4, 1, 1, P.tire); // hub
+    }
+    px(x-1, y-8, 12, 2, '#C23B3B');   // frame
+    px(x+8, y-11, 2, 4, '#C23B3B');   // fork
+    px(x+7, y-12, 5, 1, '#33363C');   // handlebars
+    px(x-1, y-11, 3, 2, '#33363C');   // saddle
+    px(x+2, y-6, 2, 3, '#3B4252');    // pedalling leg
+    // rider
+    px(x-1, fy-17, 8, 7, cu.shirt);
+    px(x+6, fy-14, 3, 3, cu.skin);    // arm to bars
+    px(x, fy-22, 6, 5, cu.skin);      // head
+    px(x, fy-23, 6, 2, '#C23B3B');    // little helmet
+  } else {
+    // strolling legs
+    px(x+(stepA?0:1), fy-6, 2, 6, '#3B4252');
+    px(x+4-(stepA?0:1), fy-6, 2, 6, '#3B4252');
+    // body + head
+    px(x-1, fy-13, 8, 7, cu.shirt);
+    px(x, fy-18, 6, 5, cu.skin);
+    px(x, fy-19, 6, 2, '#3A2A1C'); // hair
+    if (cu.kind==='dog') {
+      // leash arm + leash
+      px(x-2, fy-12, 2, 4, cu.skin);
+      px(x-4, fy-8, 2, 1, '#6E4426'); px(x-6, fy-7, 2, 1, '#6E4426'); px(x-8, fy-6, 2, 1, '#6E4426');
+      // the dog
+      const wag = Math.floor(cu.wave/8)%2;
+      px(x-18, y-1, 12, 2, P.shadow);
+      px(x-16, fy-6, 8, 4, '#B98A56');            // body
+      px(x-19, fy-8, 4, 4, '#B98A56');            // head
+      px(x-19, fy-10, 2, 2, '#8F6A40');           // ear
+      px(x-20, fy-6, 1, 1, P.black);              // nose
+      px(x-9, fy-8+(wag?0:-1), 2, 2, '#8F6A40');  // wagging tail
+      px(x-15+(stepA?1:0), fy-2, 2, 2, '#8F6A40');
+      px(x-11-(stepA?1:0), fy-2, 2, 2, '#8F6A40');
+    }
+  }
+
+  // waving arm + coffee bubble, or celebration when served
+  if (!cu.served) {
+    const up = Math.floor(cu.wave/14)%2;
+    px(x+7, fy-13-up*2, 2, 5, cu.skin);
+    const bx=x-3, byy=fy-33;
+    px(bx, byy, 14, 11, P.white); px(bx+5, byy+11, 3, 2, P.white);
+    px(bx+4, byy+3, 6, 5, P.cream); px(bx+4, byy+2, 6, 1, '#8B5E3C');
+    px(bx+10, byy+4, 1, 3, P.cream);
+  } else {
+    px(x+7, fy-15, 2, 4, cu.skin);
+    px(x+7, fy-18, 4, 4, P.white); px(x+7, fy-18, 4, 1, P.ginger);
+    if (cu.hop>10) { px(x+1, fy-26, 2, 2, P.red); px(x+4, fy-25, 2, 2, P.red); }
+  }
+}
+
+function drawObstacle(o) {
+  const x=o.x|0, y=o.y|0;
+  if (o.type==='pothole') {
+    px(x-2, y-1, 12, 5, '#8F7E5F');
+    px(x-1, y, 10, 3, '#6E5F44');
+    px(x+1, y+1, 6, 1, '#574A33');
+  } else { // dog poop — the classic swirl
+    px(x-1, y+2, 9, 2, P.shadow);
+    px(x, y, 8, 2, P.poopDk);
+    px(x+1, y-2, 6, 2, P.poop);
+    px(x+2, y-4, 3, 2, P.poop);
+    px(x+3, y-5, 1, 1, P.poopDk);
+    const s = Math.floor(o.f/10)%2;
+    px(x+1, y-8-s, 1, 2, 'rgba(168,200,160,0.8)');
+    px(x+6, y-9+s, 1, 2, 'rgba(168,200,160,0.8)');
+  }
+}
+
+function drawPickup(b) {
+  const x=b.x|0, y=b.y|0, bob=Math.floor(b.f/12)%2;
+  px(x-1, y+3, 12, 2, P.shadow);
+  // Stewarts coffee bag
+  px(x+1, y-12-bob, 8, 2, '#B9A886');   // folded top
+  px(x+1, y-11-bob, 8, 1, P.cream);
+  px(x, y-9-bob, 10, 12, P.cream);      // bag body
+  px(x, y-9-bob, 10, 1, '#B9A886');
+  px(x, y-6-bob, 10, 6, P.ginger);      // label band
+  glyph(x+4, y-5-bob, ['###','#..','###','..#','###'], P.white); // S
+}
+
+function drawCup(c) {
+  const x=c.x|0, y=c.y|0;
+  px(x, y, 4, 5, P.white);
+  px(x, y+1, 4, 2, P.ginger); // sleeve
+  px(x-1, y-1, 6, 1, P.white); // lid
+}
+
+function drawLauren(x, y, f, walking) {
+  x|=0; y|=0;
+  const step = walking ? Math.floor(f/5)%2 : 0;
+  px(x-2, y-1, 10, 2, P.shadow);
+  if (walking) {
+    px(x+(step?0:2), y-6, 2, 6, '#3B4252');
+    px(x+4-(step?0:2), y-6, 2, 6, '#3B4252');
+  } else { // mid-hop, knees tucked
+    px(x+1, y-5, 2, 4, '#3B4252');
+    px(x+4, y-5, 2, 4, '#3B4252');
+  }
+  px(x-1, y-13, 8, 7, P.blueDk);              // blue top
+  px(x+1, y-11, 4, 5, P.ginger);              // ginger apron
+  px(x-2, y-12+(step?1:0), 2, 4, P.skinA);    // arms swing
+  px(x+6, y-12+(step?0:1), 2, 4, P.skinA);
+  px(x, y-18, 6, 5, P.skinA);                 // face
+  px(x, y-19, 6, 2, '#C14D26');               // hair
+  px(x-2, y-17+(step?1:0), 2, 5, '#C14D26');  // ponytail
+}
+
+function drawIntro() {
+  const gy = van.y + 8;
+  if (introT < 28) {
+    const lx = -10 + (introT/28) * (van.x + 44);          // hurry in from the left
+    drawLauren(lx, gy, introT, true);
+  } else if (introT < 38) {
+    const hp = (introT-28)/10;                             // hop up into the cab
+    drawLauren(van.x + 34 + hp*6, gy - hp*14, introT, false);
+  }
+  if (introT >= 40 && introT < 70) {
+    const bw = 106, bx = Math.min(van.x + 14, W - bw - 4), byy = van.y - 46;
+    px(bx, byy, bw, 13, P.white);
+    px(bx + 10, byy + 13, 4, 3, P.white);
+    ctx.font = "7px 'Press Start 2P', monospace";
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = P.black;
+    ctx.fillText("LET'S GO ESTE!", bx + 4, byy + 3);
+  }
+}
+
+function drawVizsla(x, gy, b, laughing) {
+  // original pixel vizsla: rust coat, floppy ears, long snout. b = bounce beat.
+  const C='#C07A3E', D='#9A5D2B', L='#DA9F63', E='#8F5526', T='#E87E8A', N='#4A2E18';
+  const dy = gy - 34 + (laughing ? b*2 : 0);
+  // floppy ears (flap on the bounce)
+  px(x+1,  dy+5-(laughing?b:0), 6, 13, E);
+  px(x+29, dy+5-(laughing?b:0), 6, 13, E);
+  // head
+  px(x+6, dy, 24, 16, C);
+  px(x+8, dy-1, 20, 1, C);
+  // eyes squeezed shut with laughter
+  for (const ex of [x+11, x+21]) {
+    px(ex, dy+4, 1, 1, N); px(ex+3, dy+4, 1, 1, N); px(ex+1, dy+5, 2, 1, N);
+  }
+  // long muzzle + big nose
+  px(x+11, dy+8, 14, 8, L);
+  px(x+15, dy+7, 6, 3, N);
+  // mouth: wide open on the beat, grinning between
+  if (laughing && b===0) {
+    px(x+13, dy+11, 10, 5, '#5A2A20');
+    px(x+15, dy+14, 6, 2, T);
+  } else {
+    px(x+13, dy+13, 10, 1, D);
+    px(x+12, dy+12, 1, 1, D); px(x+23, dy+12, 1, 1, D);
+  }
+  // body + pale chest
+  px(x+8, dy+16, 20, 15, C);
+  px(x+12, dy+18, 12, 12, L);
+  // front paws bouncing at the belly
+  px(x+3,  dy+19+(b?1:0), 6, 5, C);
+  px(x+27, dy+19+(b?1:0), 6, 5, C);
+}
+
+function drawDogLaugh() {
+  const b = Math.floor(dogT/7)%2;
+  const laughing = dogT>=30 && dogT<150;
+  let gy;
+  if (dogT<30)       gy = 176 + (30-dogT)*1.6;   // rise from the long grass
+  else if (dogT<150) gy = 176;                    // gloat
+  else               gy = 176 + (dogT-150)*1.6;   // sink away
+  drawVizsla(W/2 - 18, gy, b, laughing);
+  // grass in front so the dog pops up from behind it
+  px(0,170,W,10,P.grass);
+  for (let gx=2; gx<W; gx+=16) px(gx,170,3,3,P.grassDk);
+  for (let gx=10; gx<W; gx+=16) px(gx,174,3,3,P.grassDk);
+  if (dogT>=34 && dogT<150) {
+    ctx.font = "8px 'Press Start 2P', monospace";
+    const jx = W/2 - 39 + (b? 2 : -2);
+    ctx.fillStyle = P.black; ctx.fillText('HA HA HA!', jx+1, 121);
+    ctx.fillStyle = P.white; ctx.fillText('HA HA HA!', jx, 120);
+  }
+}
+
+function drawHUD() {
+  px(0,0,W,13,'rgba(20,24,38,0.85)');
+  ctx.fillStyle = P.white;
+  ctx.font = "7px 'Press Start 2P', monospace";
+  ctx.textBaseline = 'top';
+  ctx.fillText('SCORE ' + String(score).padStart(6,'0'), 4, 3);
+  // coffee supply: one pip per cup remaining
+  for (let i=0;i<MAX_CUPS;i++) {
+    const cx0 = 112 + i*5;
+    if (i<cups) { px(cx0,3,4,6,P.white); px(cx0,4,4,2,P.ginger); }
+    else px(cx0,3,4,6,'rgba(255,255,255,0.2)');
+  }
+  if (cups===0 && Math.floor(t/16)%2) { ctx.fillStyle=P.red; ctx.fillText('EMPTY!', 114, 3); }
+  if (streak>1) { ctx.fillStyle=P.gold; ctx.fillText('x'+Math.min(streak,5), 178, 3); }
+  // lives
+  for (let i=0;i<lives;i++) {
+    const hx = W-12*(i+1);
+    px(hx,4,3,3,P.red); px(hx+4,4,3,3,P.red); px(hx+1,7,5,3,P.red); px(hx+3,10,1,1,P.red);
+  }
+}
+
+function centered(txt, y, size, col) {
+  ctx.font = size+"px 'Press Start 2P', monospace";
+  ctx.fillStyle = col; ctx.textBaseline='top';
+  const w = ctx.measureText(txt).width;
+  ctx.fillText(txt, (W-w)/2, y);
+}
+
+function drawTitle() {
+  drawBG();
+  // parked customers vibe
+  drawVan(105, 146);
+  px(0,0,W,H,'rgba(16,22,40,0.35)');
+  // sign board
+  px(46,26,228,58,P.cream);
+  px(46,26,228,4,P.blue); px(46,80,228,4,P.blue);
+  px(50,30,220,2,P.ginger); px(50,78,220,2,P.ginger);
+  centered('GINGER & BLUE', 38, 12, P.blueDk);
+  centered("ESTE'S PARK RUN", 58, 9, P.ginger);
+  if (Math.floor(t/30)%2) centered('TAP OR PRESS SPACE TO START', 100, 7, P.white);
+  centered('STEER: ARROWS OR DRAG', 122, 6, '#D7E5F5');
+  centered('THROW COFFEE: SPACE / BUTTON', 134, 6, '#D7E5F5');
+  centered('SERVE THE PARK  DODGE THE MESS', 146, 6, '#D7E5F5');
+  if (hiScore>0) centered('HI SCORE '+hiScore, 162, 7, P.gold);
+}
+
+function drawOver() {
+  px(0,0,W,H,'rgba(16,22,40,0.75)');
+  centered('CLOSING TIME!', 34, 12, P.ginger);
+  centered('SCORE '+score, 64, 9, P.white);
+  centered('COFFEES SERVED '+servedCount, 82, 7, '#D7E5F5');
+  centered('BEST COMBO x'+Math.min(bestStreak,5), 96, 7, '#D7E5F5');
+  if (score>=hiScore && score>0) centered('NEW HI SCORE!', 114, 8, P.gold);
+  else centered('HI SCORE '+hiScore, 114, 7, P.gold);
+  if (flashT<=0 && Math.floor(t/30)%2) centered('TAP TO PLAY AGAIN', 148, 7, P.white);
+}
+
+function draw() {
+  ctx.save();
+  if (shake>0) ctx.translate(ri(-2,2), ri(-2,2));
+  drawBG();
+  for (const b of pickups) drawPickup(b);
+  for (const o of obstacles) if (o.y <= van.y) drawObstacle(o);
+  for (const cu of customers) drawCustomer(cu);
+  drawVan(van.x, van.y+8);
+  for (const o of obstacles) if (o.y > van.y) drawObstacle(o);
+  for (const c of coffees) drawCup(c);
+  for (const p of parts) px(p.x,p.y,2,2,p.c);
+  for (const f of floats) { ctx.font="7px 'Press Start 2P',monospace"; ctx.fillStyle=f.c; ctx.fillText(f.txt, f.x-10, f.y); }
+  drawHUD();
+  if (flashT>0 && state==='PLAY') {
+    ctx.font="8px 'Press Start 2P',monospace"; ctx.fillStyle=P.gold;
+    const w=ctx.measureText(flashMsg).width; ctx.fillText(flashMsg,(W-w)/2, 24);
+  }
+  ctx.restore();
+  if (state==='INTRO') drawIntro();
+  if (state==='DOG') drawDogLaugh();
+  if (state==='TITLE') drawTitle();
+  if (state==='OVER') drawOver();
+}
+
+function loop() {
+  try { update(); draw(); } catch(e) { /* keep the loop alive */ }
+  requestAnimationFrame(loop);
+}
+// QA/test hook (not used during normal play)
+window.__test = {
+  get state(){ return state; },  get van(){ return van; },
+  get dogT(){ return dogT; },    set dogT(v){ dogT = v; },
+  get introT(){ return introT; }, set introT(v){ introT = v; },
+  get cups(){ return cups; },    get lives(){ return lives; },
+  get flashT(){ return flashT; }, set flashT(v){ flashT = v; },
+  set invuln(v){ invuln = v; },
+  get coffees(){ return coffees; }, get obstacles(){ return obstacles; },
+  get customers(){ return customers; }, get score(){ return score; },
+  step(n){ for (let i=0;i<(n||1);i++) update(); },
+  drawOnce(){ draw(); }
+};
+document.fonts && document.fonts.ready.then(()=>{});
+loop();
+})();
+</script>
+</body>
+</html>
