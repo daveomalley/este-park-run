@@ -3,17 +3,38 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Este's Coffee Run — Ginger &amp; Blue</title>
+<title>Este's Park Run — Ginger &amp; Blue Coffee</title>
+<meta name="description" content="A little game from Ginger & Blue Coffee. Deliver coffee around the park in Este the van while you wait!">
+<meta name="theme-color" content="#8CBEE4">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
-  html,body { height:100%; background:#1a2233; overflow:hidden; touch-action:none; }
-  body { display:flex; flex-direction:column; align-items:center; justify-content:center;
-         font-family:'Press Start 2P', monospace; }
-  #wrap { position:relative; width:100%; max-width:960px; touch-action:none; }
+  html,body { min-height:100%; background:#e9f4fb; }
+  html { touch-action:manipulation; }
+  body { min-height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:center;
+         font-family:'Press Start 2P', monospace; padding:0 10px;
+         background:linear-gradient(#bfe2f5 0%, #e9f4fb 40%); }
+  /* brand header */
+  header { width:100%; max-width:960px; text-align:center; padding:14px 12px 10px; }
+  header .brand { font-size:15px; color:#3F7AB0; letter-spacing:1px; line-height:1.4; }
+  header .brand .amp { color:#E8853D; }
+  header .tag { margin-top:8px; font-size:8px; color:#6b7c88; letter-spacing:1px; }
+  /* game frame */
+  #wrap { position:relative; width:100%; max-width:960px; touch-action:none;
+          border:4px solid #3F7AB0; border-radius:6px; overflow:hidden;
+          box-shadow:0 6px 0 rgba(63,122,176,0.25); }
   canvas { display:block; width:100%; image-rendering:pixelated; image-rendering:crisp-edges;
            background:#87CEEB; touch-action:none; -webkit-tap-highlight-color:transparent; }
+  /* footer link back to the shop */
+  footer { width:100%; max-width:960px; text-align:center; padding:12px; }
+  footer a { display:inline-block; font-size:8px; letter-spacing:1px; text-decoration:none;
+             color:#fff; background:#E8853D; padding:9px 14px; border-radius:6px;
+             box-shadow:0 3px 0 #a85a1e; -webkit-tap-highlight-color:transparent; }
+  footer a:active { transform:translateY(2px); box-shadow:0 1px 0 #a85a1e; }
+  footer .made { display:block; margin-top:10px; font-size:7px; color:#9aa7b0; letter-spacing:1px; }
+  /* keep everything on one phone screen; let it scroll only if truly needed */
+  @media (max-height:560px) { header .tag { display:none; } header { padding:8px; } footer { padding:8px; } }
   #controls { position:absolute; left:0; right:0; bottom:10px; display:none;
     justify-content:flex-end; align-items:flex-end; padding:0 10px; pointer-events:none; }
   body.touch #controls { display:flex; }
@@ -27,12 +48,20 @@
 </style>
 </head>
 <body>
+<header>
+  <div class="brand">GINGER <span class="amp">&amp;</span> BLUE</div>
+  <div class="tag">ESTE'S PARK RUN</div>
+</header>
 <div id="wrap">
   <canvas id="game" width="320" height="180"></canvas>
   <div id="controls">
     <button id="throwBtn">THROW</button>
   </div>
 </div>
+<footer>
+  <a href="https://www.gingerandbluecoffee.co.uk/">&#9749; BACK TO OUR WEBSITE</a>
+  <span class="made">MADE WITH LOVE FOR GINGER &amp; BLUE</span>
+</footer>
 <script>
 (() => {
 const cvs = document.getElementById('game');
